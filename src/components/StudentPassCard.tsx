@@ -1,6 +1,7 @@
 import { motion } from 'motion/react';
-import { Check, Scissors } from 'lucide-react';
+import { Scissors } from 'lucide-react';
 import type { FormValues } from '../types/form.ts';
+import { InkStamp } from './InkStamp.tsx';
 
 interface StudentPassCardProps {
   values: FormValues;
@@ -59,28 +60,34 @@ export function StudentPassCard({
       animate={
         isSubmitting
           ? { scale: 0.97, rotate: -1.5, y: 4 }
-          : { scale: 1, rotate: stamped ? 0 : 1, y: 0 }
+          : stamped
+            ? { scale: [1, 0.992, 1.004, 1], y: [0, 2.5, -0.5, 0] }
+            : { scale: 1, rotate: 1, y: 0 }
       }
-      transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-      className="relative bg-white border-2 border-slate-900 rounded-2xl shadow-[6px_6px_0px_#0F172A] overflow-hidden select-none"
+      transition={{
+        duration: stamped ? 0.32 : 0.4,
+        delay: stamped ? 0.22 : 0,
+        ease: 'easeOut',
+      }}
+      className="relative bg-white border-2 border-slate-900 rounded-2xl shadow-[4px_4px_0px_#0F172A] sm:shadow-[6px_6px_0px_#0F172A] overflow-hidden select-none"
     >
       {/* Top Color Band */}
       <div
-        className="px-5 py-4 border-b-2 border-slate-900 flex items-center justify-between gap-3 transition-colors duration-300"
+        className="px-4 sm:px-5 py-3 sm:py-3.5 border-b-2 border-slate-900 flex items-center justify-between gap-3 transition-colors duration-300"
         style={{ backgroundColor: palette.bg }}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <div
-            className="w-11 h-11 rounded-xl border-2 border-slate-900 flex items-center justify-center font-display font-extrabold text-base shrink-0 bg-white shadow-[2px_2px_0px_#0F172A]"
+            className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl border-2 border-slate-900 flex items-center justify-center font-display font-extrabold text-sm sm:text-base shrink-0 bg-white shadow-[2px_2px_0px_#0F172A]"
             style={{ color: palette.fg }}
           >
             {initials}
           </div>
           <div className="min-w-0">
-            <p className="font-mono-tabular text-[11px] font-semibold text-slate-700">
+            <p className="font-mono-tabular text-[10px] sm:text-[11px] font-semibold text-slate-700">
               {stamped && responseId ? responseId : 'PRATINJAU KARTU'}
             </p>
-            <p className="font-display text-sm font-bold text-slate-900 truncate">
+            <p className="font-display text-sm sm:text-base font-bold text-slate-900 truncate">
               {stamped ? 'Tercatat · Potongan Terlepas' : 'Linkey Check-In Pass'}
             </p>
           </div>
@@ -88,70 +95,70 @@ export function StudentPassCard({
       </div>
 
       {/* Main Card Body */}
-      <div className="p-5 sm:p-6 relative">
+      <div className="p-4 sm:p-5 relative">
         {/* Animated Ink Stamp on Success */}
         {stamped && (
-          <motion.div
-            initial={{ opacity: 0, scale: 2.1, rotate: -22 }}
-            animate={{ opacity: 1, scale: 1, rotate: -9 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 18, delay: 0.12 }}
-            className="absolute top-4 right-4 z-10 border-[3px] border-emerald-700 bg-emerald-50/95 text-emerald-800 px-3 py-1 rounded-lg font-display font-extrabold text-xs tracking-wider shadow-[2px_2px_0px_#047857] flex items-center gap-1"
-          >
-            <Check className="w-3.5 h-3.5 stroke-[3]" aria-hidden="true" />
-            <span>TERCATAT</span>
-          </motion.div>
+          <div className="absolute top-3.5 sm:top-4 right-3.5 sm:right-4 z-10">
+            <InkStamp
+              label="TERCATAT"
+              delay={0.16}
+            />
+          </div>
         )}
 
-        <div>
-          <p className="text-[11px] font-mono-tabular text-slate-400">01 · NAMA</p>
-          <p
-            className={`mt-1 font-display text-xl sm:text-2xl font-extrabold tracking-tight break-words ${
-              values.name.trim() ? 'text-slate-900' : 'text-slate-300'
-            }`}
-          >
-            {values.name.trim() || 'Nama Kamu'}
+        <div className={stamped ? 'pr-28 sm:pr-32' : ''}>
+          <p className="text-[11px] font-mono-tabular font-semibold tracking-wider text-slate-400">
+            01 · NAMA
           </p>
+          <div className="mt-1 border-b border-dashed border-slate-300 pb-2">
+            <p
+              className={`font-display text-2xl sm:text-[26px] font-extrabold tracking-tight break-words leading-tight ${
+                values.name.trim() ? 'text-slate-900' : 'text-slate-300'
+              }`}
+            >
+              {values.name.trim() || 'Nama Kamu'}
+            </p>
+          </div>
         </div>
 
-        <dl className="mt-5 grid grid-cols-2 gap-4 text-sm">
+        <dl className="mt-4 sm:mt-5 space-y-3.5 sm:space-y-4 text-sm">
+          {/* 02 · NIM & 04 · KELAS */}
+          <div className="grid grid-cols-2 gap-3.5 sm:gap-4">
+            <div>
+              <dt className="text-[11px] font-mono-tabular font-semibold tracking-wider text-slate-400">
+                02 · NIM
+              </dt>
+              <dd className="mt-1 border-b border-dashed border-slate-300 pb-1.5 font-mono-tabular text-sm sm:text-base font-semibold text-slate-900 truncate">
+                {values.nim.trim() || <span className="font-sans font-normal text-slate-300">—</span>}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-mono-tabular font-semibold tracking-wider text-slate-400">
+                04 · KELAS
+              </dt>
+              <dd className="mt-1 border-b border-dashed border-slate-300 pb-1.5 text-sm sm:text-base font-semibold text-slate-900 truncate">
+                {values.kelas.trim() || <span className="font-sans font-normal text-slate-300">—</span>}
+              </dd>
+            </div>
+          </div>
+
+          {/* 03 · UNIV */}
           <div>
-            <dt className="text-[11px] font-mono-tabular text-slate-400">02 · NIM</dt>
-            <dd
-              className={`mt-1 font-mono-tabular font-medium truncate ${
-                values.nim.trim() ? 'text-slate-900' : 'text-slate-300'
-              }`}
-            >
-              {values.nim.trim() || 'Opsional'}
+            <dt className="text-[11px] font-mono-tabular font-semibold tracking-wider text-slate-400">
+              03 · UNIV
+            </dt>
+            <dd className="mt-1 border-b border-dashed border-slate-300 pb-1.5 text-sm sm:text-base font-semibold text-slate-900 break-words">
+              {values.univ.trim() || <span className="font-sans font-normal text-slate-300">—</span>}
             </dd>
           </div>
+
+          {/* 05 · KESAN & PESAN */}
           <div>
-            <dt className="text-[11px] font-mono-tabular text-slate-400">04 · KELAS</dt>
-            <dd
-              className={`mt-1 font-medium truncate ${
-                values.kelas.trim() ? 'text-slate-900' : 'text-slate-300'
-              }`}
-            >
-              {values.kelas.trim() || 'Opsional'}
-            </dd>
-          </div>
-          <div className="col-span-2">
-            <dt className="text-[11px] font-mono-tabular text-slate-400">03 · UNIV</dt>
-            <dd
-              className={`mt-1 font-medium truncate ${
-                values.univ.trim() ? 'text-slate-900' : 'text-slate-300'
-              }`}
-            >
-              {values.univ.trim() || 'Opsional'}
-            </dd>
-          </div>
-          <div className="col-span-2">
-            <dt className="text-[11px] font-mono-tabular text-slate-400">05 · KESAN &amp; PESAN</dt>
-            <dd
-              className={`mt-1 text-sm leading-relaxed whitespace-pre-line break-words ${
-                values.kesanPesan.trim() ? 'text-slate-800' : 'text-slate-300'
-              }`}
-            >
-              {values.kesanPesan.trim() || 'Opsional'}
+            <dt className="text-[11px] font-mono-tabular font-semibold tracking-wider text-slate-400">
+              05 · KESAN &amp; PESAN
+            </dt>
+            <dd className="mt-1 border-b border-dashed border-slate-300 pb-2 text-sm sm:text-[15px] font-medium leading-relaxed text-slate-800 whitespace-pre-line break-words min-h-[38px]">
+              {values.kesanPesan.trim() || <span className="font-sans font-normal text-slate-300">—</span>}
             </dd>
           </div>
         </dl>
