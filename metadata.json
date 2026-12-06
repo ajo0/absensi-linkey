@@ -1,0 +1,8 @@
+{
+  "name": "Remix linkey-absensi",
+  "description": "Imported from GitHub: ajo0/linkey-absensi",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

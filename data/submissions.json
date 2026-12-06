@@ -1,0 +1,46 @@
+[
+  {
+    "id": "RES-2404",
+    "timestamp": "Dec 6, 2026, 4:35 PM",
+    "name": "Nadia Putri Pratama",
+    "nim": "11261031",
+    "univ": "BSI (Bina Sarana Informatika)",
+    "kelas": "15.1b.28",
+    "kesanPesan": "Kegiatan hari ini sangat bermanfaat dan penyampaian materinya runtut dari awal sampai sesi praktik langsung. Penjelasan studi kasusnya membantu kami memahami alur kerja nyata, dan semoga di pertemuan berikutnya ada lebih banyak latihan kolaboratif antar kelas.",
+    "syncedToGoogleSheet": true,
+    "syncTarget": "local_sheet"
+  },
+  {
+    "id": "RES-2403",
+    "timestamp": "Dec 6, 2026, 4:10 PM",
+    "name": "Rina Wijaya",
+    "nim": "21/478291/TK/52690",
+    "univ": "Universitas Gadjah Mada",
+    "kelas": "TI-B",
+    "kesanPesan": "Semoga ke depannya diadakan lebih sering lagi dengan topik praktik yang semakin mendalam.",
+    "syncedToGoogleSheet": true,
+    "syncTarget": "local_sheet"
+  },
+  {
+    "id": "RES-2402",
+    "timestamp": "Dec 6, 2026, 3:42 PM",
+    "name": "Budi Santoso",
+    "nim": "13522048",
+    "univ": "Institut Teknologi Bandung",
+    "kelas": "IF-31",
+    "kesanPesan": "Terima kasih untuk sesi hands-on workshopnya!",
+    "syncedToGoogleSheet": true,
+    "syncTarget": "local_sheet"
+  },
+  {
+    "id": "RES-2401",
+    "timestamp": "Dec 6, 2026, 3:15 PM",
+    "name": "Siti Nurhaliza",
+    "nim": "2206012345",
+    "univ": "Universitas Indonesia",
+    "kelas": "CS-A",
+    "kesanPesan": "Acaranya seru dan materinya mudah diikuti.",
+    "syncedToGoogleSheet": true,
+    "syncTarget": "local_sheet"
+  }
+]
