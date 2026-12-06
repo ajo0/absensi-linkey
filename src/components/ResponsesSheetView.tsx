@@ -1,6 +1,10 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
+  Code2,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   Loader2,
   RefreshCw,
@@ -16,11 +20,15 @@ interface ResponsesSheetViewProps {
   isLoading: boolean;
   isExporting: boolean;
   error: string | null;
+  deleteNotice?: { type: 'success' | 'warning'; message: string } | null;
   integrationMode: SheetsIntegrationMode;
   sheetTabName?: string;
+  sheetUrl?: string;
+  scriptUrl?: string;
   onRefresh: () => void;
   onExportCsv: () => void;
   onDeleteSubmission: (id: string) => Promise<void>;
+  onDismissDeleteNotice?: () => void;
   onOpenSetup: () => void;
 }
 
@@ -29,11 +37,15 @@ export function ResponsesSheetView({
   isLoading,
   isExporting,
   error,
+  deleteNotice,
   integrationMode,
   sheetTabName,
+  sheetUrl,
+  scriptUrl,
   onRefresh,
   onExportCsv,
   onDeleteSubmission,
+  onDismissDeleteNotice,
   onOpenSetup,
 }: ResponsesSheetViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -106,13 +118,35 @@ export function ResponsesSheetView({
               <span>{isExporting ? 'Mengekspor...' : 'Ekspor CSV'}</span>
             </button>
 
+            {sheetUrl && (
+              <a
+                href={sheetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100/80 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                <span>Buka Sheet</span>
+              </a>
+            )}
+
+            <a
+              href={scriptUrl || 'https://script.google.com/home'}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Code2 className="w-4 h-4 text-blue-700" aria-hidden="true" />
+              <span>Buka Script</span>
+            </a>
+
             <button
               type="button"
               onClick={onOpenSetup}
               className="min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100/80 rounded-lg transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
-              <span>Hubungkan Sheet</span>
+              <span>Link Sheet &amp; Script</span>
             </button>
           </div>
         </div>
@@ -148,6 +182,49 @@ export function ResponsesSheetView({
           </div>
         </div>
       </section>
+
+      {/* Google Sheets Delete Sync Notice */}
+      {deleteNotice && (
+        <div
+          role={deleteNotice.type === 'warning' ? 'alert' : 'status'}
+          className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-sm ${
+            deleteNotice.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {deleteNotice.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+            )}
+            <span>{deleteNotice.message}</span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+            {deleteNotice.type === 'warning' && (
+              <button
+                type="button"
+                onClick={onOpenSetup}
+                className="min-h-[36px] px-3 py-1.5 text-xs font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100/70 rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                Pengaturan Sheet
+              </button>
+            )}
+            {onDismissDeleteNotice && (
+              <button
+                type="button"
+                onClick={onDismissDeleteNotice}
+                aria-label="Tutup pemberitahuan"
+                className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Error State */}
       {error && (

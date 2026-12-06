@@ -26,9 +26,13 @@ export function SubmissionSuccess({
 
   const syncLabel =
     submission.syncTarget === 'sheets_api'
-      ? 'Tersimpan langsung ke Google Sheets'
+      ? submission.syncedToGoogleSheet
+        ? 'Tersimpan langsung ke Google Sheets'
+        : 'Tersimpan di spreadsheet lokal (sinkronisasi Google Sheets tertunda)'
       : submission.syncTarget === 'apps_script'
-        ? 'Terkirim ke Webhook Google Sheets'
+        ? submission.syncedToGoogleSheet
+          ? 'Terkirim ke Webhook Google Sheets'
+          : 'Tersimpan di spreadsheet lokal (webhook Google Sheets belum merespons)'
         : 'Tersimpan ke spreadsheet respons';
 
   return (

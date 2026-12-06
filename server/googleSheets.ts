@@ -1,20 +1,30 @@
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
   FormSubmission,
   FormValues,
   SheetsIntegrationMode,
+  SheetsLinks,
   SubmissionsApiResponse,
+  WebhookSource,
 } from '../src/types/form.ts';
 import {
   escapeSpreadsheetCell,
+  findSheetRowIndicesToDelete,
   formatReadableTimestamp,
+  formatSheetRange,
+  parseAppsScriptDeleteResponse,
   removeSubmissionById,
+  validateAppsScriptWebhookUrl,
+  validateGoogleWorkspaceUrl,
 } from '../src/utils/formValidation.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'submissions.json');
+const LINKS_FILE = path.join(DATA_DIR, 'sheets-links.json');
+const WEBHOOK_FILE = path.join(DATA_DIR, 'apps-script-webhook.json');
 
 const SEED_SUBMISSIONS: FormSubmission[] = [
   {
@@ -66,9 +76,10 @@ const SEED_SUBMISSIONS: FormSubmission[] = [
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
 let cachedSheetTitle: string | null = null;
+let cachedAdminWebhook: string | null | undefined = undefined;
 
-function getAppsScriptUrl(): string | null {
-  const raw = process.env.GOOGLE_APPS_SCRIPT_URL?.trim();
+function normalizeEnvAppsScriptUrl(): string | null {
+  const raw = process.env.GOOGLE_APPS_SCRIPT_URL?.trim().replace(/^["']|["']$/g, '').trim();
   if (!raw) {
     return null;
   }
@@ -84,6 +95,68 @@ function getAppsScriptUrl(): string | null {
   } catch {
     return null;
   }
+}
+
+function getAdminWebhookOverride(): string | null {
+  if (cachedAdminWebhook !== undefined) {
+    return cachedAdminWebhook;
+  }
+  try {
+    const raw = fsSync.readFileSync(WEBHOOK_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as { webhookUrl?: unknown };
+    const check = validateAppsScriptWebhookUrl(parsed.webhookUrl);
+    cachedAdminWebhook = check.valid && check.normalized ? check.normalized : null;
+  } catch {
+    cachedAdminWebhook = null;
+  }
+  return cachedAdminWebhook;
+}
+
+function getAppsScriptUrl(): string | null {
+  return getAdminWebhookOverride() || normalizeEnvAppsScriptUrl();
+}
+
+export function getWebhookSource(): WebhookSource {
+  if (getAdminWebhookOverride()) {
+    return 'admin';
+  }
+  if (normalizeEnvAppsScriptUrl()) {
+    return 'env';
+  }
+  return 'none';
+}
+
+export async function saveAdminWebhookUrl(rawUrl: unknown): Promise<{
+  ok: boolean;
+  webhookSource?: WebhookSource;
+  integrationMode?: SheetsIntegrationMode;
+  error?: string;
+}> {
+  const check = validateAppsScriptWebhookUrl(rawUrl);
+  if (!check.valid) {
+    return { ok: false, error: check.error };
+  }
+
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  if (!check.normalized) {
+    try {
+      await fs.unlink(WEBHOOK_FILE);
+    } catch {
+      // Ignore if file does not exist
+    }
+    cachedAdminWebhook = null;
+  } else {
+    const tempFile = path.join(DATA_DIR, `webhook.${process.pid}.${Date.now()}.tmp`);
+    await fs.writeFile(tempFile, JSON.stringify({ webhookUrl: check.normalized }, null, 2), 'utf-8');
+    await fs.rename(tempFile, WEBHOOK_FILE);
+    cachedAdminWebhook = check.normalized;
+  }
+
+  return {
+    ok: true,
+    webhookSource: getWebhookSource(),
+    integrationMode: getIntegrationMode(),
+  };
 }
 
 function getServiceAccountConfig(): {
@@ -209,7 +282,7 @@ async function ensureSheetHeaders(
   sheetTitle: string,
   accessToken: string
 ): Promise<void> {
-  const range = `${sheetTitle}!A1:G1`;
+  const range = formatSheetRange(sheetTitle, 'A1:G1');
   const checkRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`,
     {
@@ -257,7 +330,7 @@ async function appendToGoogleSheetsApi(submission: FormSubmission): Promise<stri
     escapeSpreadsheetCell(submission.kesanPesan),
   ];
 
-  const appendRange = `${sheetTitle}!A:G`;
+  const appendRange = formatSheetRange(sheetTitle, 'A:G');
   const res = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(config.spreadsheetId)}/values/${encodeURIComponent(appendRange)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
     {
@@ -287,7 +360,7 @@ async function readFromGoogleSheetsApi(): Promise<{
   }
   const accessToken = await getGoogleAccessToken(config.email, config.privateKey);
   const sheetTitle = await resolveSheetTitle(config.spreadsheetId, accessToken, config.sheetName);
-  const range = `${sheetTitle}!A:G`;
+  const range = formatSheetRange(sheetTitle, 'A:G');
 
   const res = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(config.spreadsheetId)}/values/${encodeURIComponent(range)}`,
@@ -330,7 +403,7 @@ async function appendToAppsScript(submission: FormSubmission): Promise<void> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     redirect: 'follow',
-    signal: AbortSignal.timeout(4500),
+    signal: AbortSignal.timeout(15000),
     body: JSON.stringify({
       timestamp: submission.timestamp,
       id: submission.id,
@@ -341,9 +414,153 @@ async function appendToAppsScript(submission: FormSubmission): Promise<void> {
       kesanPesan: escapeSpreadsheetCell(submission.kesanPesan),
     }),
   });
-  if (!res.ok) {
+  const rawBody = await res.text();
+  if (!res.ok || res.url.toLowerCase().includes('accounts.google.com')) {
     throw new Error(`Apps Script webhook failed: ${res.status}`);
   }
+  try {
+    const parsed = JSON.parse(rawBody.trim()) as { ok?: unknown };
+    if (parsed.ok !== true) {
+      throw new Error('Apps Script webhook returned non-ok JSON');
+    }
+  } catch {
+    throw new Error('Apps Script webhook returned non-JSON response');
+  }
+}
+
+export async function testSheetsConnection(): Promise<{
+  ok: boolean;
+  mode: SheetsIntegrationMode;
+  message: string;
+  needsScriptUpdate?: boolean;
+  webhookSource?: WebhookSource;
+}> {
+  const mode = getIntegrationMode();
+  const webhookSource = getWebhookSource();
+  if (mode === 'sheets_api') {
+    const config = getServiceAccountConfig();
+    if (!config) {
+      return { ok: false, mode, webhookSource, message: 'Konfigurasi Google Sheets API belum lengkap.' };
+    }
+    try {
+      const accessToken = await getGoogleAccessToken(config.email, config.privateKey);
+      const sheetTitle = await resolveSheetTitle(
+        config.spreadsheetId,
+        accessToken,
+        config.sheetName
+      );
+      return {
+        ok: true,
+        mode,
+        webhookSource,
+        message: `Terhubung langsung ke Google Sheets API (tab: ${sheetTitle}).`,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        mode,
+        webhookSource,
+        message:
+          error instanceof Error
+            ? `Gagal terhubung ke Google Sheets API: ${error.message}`
+            : 'Gagal terhubung ke Google Sheets API.',
+      };
+    }
+  }
+
+  if (mode === 'apps_script') {
+    const scriptUrl = getAppsScriptUrl();
+    if (!scriptUrl) {
+      return {
+        ok: false,
+        mode,
+        webhookSource,
+        message: 'GOOGLE_APPS_SCRIPT_URL belum valid. Pastikan memakai URL https://script.google.com/macros/s/.../exec.',
+      };
+    }
+    try {
+      const res = await fetch(scriptUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: AbortSignal.timeout(15000),
+      });
+      const rawBody = await res.text();
+      if (res.url.toLowerCase().includes('accounts.google.com')) {
+        return {
+          ok: false,
+          mode,
+          webhookSource,
+          message:
+            'Akses Web App Apps Script terkunci login Google. Ubah "Who has access" menjadi "Anyone" lalu deploy ulang.',
+        };
+      }
+      if (!res.ok) {
+        const diag = parseAppsScriptDeleteResponse(false, rawBody, res.status, res.url);
+        return {
+          ok: false,
+          mode,
+          webhookSource,
+          message: diag.error || `Google Apps Script gagal merespons (HTTP ${res.status}).`,
+        };
+      }
+      const trimmed = rawBody.trim();
+      if (trimmed.includes('Script function not found: doGet')) {
+        return {
+          ok: true,
+          mode,
+          webhookSource,
+          needsScriptUpdate: true,
+          message:
+            'URL Apps Script dapat diakses, tetapi skrip di Google Sheets masih versi lama. Salin skrip terbaru di bawah lalu pilih Deploy → New version agar hapus baris juga sinkron.',
+        };
+      }
+      try {
+        const parsed = JSON.parse(trimmed) as { ok?: unknown };
+        if (parsed.ok === true) {
+          return {
+            ok: true,
+            mode,
+            webhookSource,
+            message: 'Koneksi Google Apps Script aktif dan siap mengirim serta menghapus baris.',
+          };
+        }
+      } catch {
+        // Check for Google login HTML
+        if (/accounts\.google\.com|ServiceLogin/i.test(trimmed)) {
+          return {
+            ok: false,
+            mode,
+            webhookSource,
+            message:
+              'Akses Web App Apps Script terkunci login Google. Ubah "Who has access" menjadi "Anyone" lalu deploy ulang.',
+          };
+        }
+      }
+      return {
+        ok: true,
+        mode,
+        webhookSource,
+        needsScriptUpdate: true,
+        message:
+          'URL Apps Script merespons, namun pastikan fungsi doPost(e) & doGet() terbaru sudah di-deploy (New version).',
+      };
+    } catch {
+      return {
+        ok: false,
+        mode,
+        webhookSource,
+        message: 'Tidak dapat menghubungi URL Google Apps Script (timeout atau gangguan jaringan).',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    mode,
+    webhookSource,
+    message:
+      'Mode lokal aktif. Tempel URL Web App (/exec) di bawah atau atur GOOGLE_APPS_SCRIPT_URL di Secrets server.',
+  };
 }
 
 async function readLocalSubmissions(): Promise<FormSubmission[]> {
@@ -369,8 +586,67 @@ async function writeLocalSubmissions(items: FormSubmission[]): Promise<void> {
   await fs.rename(tempFile, DATA_FILE);
 }
 
+export async function readSheetsLinks(): Promise<SheetsLinks> {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  let sheetUrl = '';
+  let scriptUrl = '';
+  try {
+    const raw = await fs.readFile(LINKS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<SheetsLinks>;
+    const sheetCheck = validateGoogleWorkspaceUrl(parsed.sheetUrl, 'sheet');
+    const scriptCheck = validateGoogleWorkspaceUrl(parsed.scriptUrl, 'script');
+    if (sheetCheck.valid) {
+      sheetUrl = sheetCheck.normalized;
+    }
+    if (scriptCheck.valid) {
+      scriptUrl = scriptCheck.normalized;
+    }
+  } catch {
+    // No saved links yet
+  }
+
+  if (!sheetUrl) {
+    const spreadsheetId = process.env.GOOGLE_SPREADSHEET_ID?.trim();
+    if (spreadsheetId && /^[A-Za-z0-9-_]+$/.test(spreadsheetId)) {
+      sheetUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit`;
+    }
+  }
+
+  return { sheetUrl, scriptUrl };
+}
+
+export async function saveSheetsLinks(raw: {
+  sheetUrl?: unknown;
+  scriptUrl?: unknown;
+}): Promise<{ ok: boolean; links?: SheetsLinks; error?: string }> {
+  const sheetCheck = validateGoogleWorkspaceUrl(raw.sheetUrl, 'sheet');
+  if (!sheetCheck.valid) {
+    return { ok: false, error: sheetCheck.error };
+  }
+  const scriptCheck = validateGoogleWorkspaceUrl(raw.scriptUrl, 'script');
+  if (!scriptCheck.valid) {
+    return { ok: false, error: scriptCheck.error };
+  }
+
+  const nextLinks: SheetsLinks = {
+    sheetUrl: sheetCheck.normalized,
+    scriptUrl: scriptCheck.normalized,
+  };
+
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const tempFile = path.join(DATA_DIR, `sheets-links.${process.pid}.${Date.now()}.tmp`);
+  await fs.writeFile(tempFile, JSON.stringify(nextLinks, null, 2), 'utf-8');
+  await fs.rename(tempFile, LINKS_FILE);
+
+  const hydrated = await readSheetsLinks();
+  return { ok: true, links: hydrated };
+}
+
 export async function listSubmissions(): Promise<SubmissionsApiResponse> {
   const mode = getIntegrationMode();
+  const webhookSource = getWebhookSource();
+  const links = await readSheetsLinks();
+
   if (mode === 'sheets_api') {
     try {
       const { submissions, sheetTabName } = await readFromGoogleSheetsApi();
@@ -379,6 +655,9 @@ export async function listSubmissions(): Promise<SubmissionsApiResponse> {
         integrationMode: 'sheets_api',
         sheetsConfigured: true,
         sheetTabName,
+        sheetUrl: links.sheetUrl,
+        scriptUrl: links.scriptUrl,
+        webhookSource,
       };
     } catch (error) {
       console.error('Falling back to local sheet store after Google Sheets read error:', error);
@@ -405,6 +684,9 @@ export async function listSubmissions(): Promise<SubmissionsApiResponse> {
     submissions: normalized,
     integrationMode: mode,
     sheetsConfigured: mode !== 'local_sheet',
+    sheetUrl: links.sheetUrl,
+    scriptUrl: links.scriptUrl,
+    webhookSource,
   };
 }
 
@@ -448,10 +730,13 @@ export async function recordSubmission(values: FormValues): Promise<FormSubmissi
   return submission;
 }
 
-async function deleteFromGoogleSheetsApi(id: string): Promise<boolean> {
+async function deleteFromGoogleSheetsApi(
+  id: string,
+  target?: FormSubmission
+): Promise<{ deleted: boolean; warning?: string }> {
   const config = getServiceAccountConfig();
   if (!config) {
-    return false;
+    return { deleted: false, warning: 'Konfigurasi Google Sheets API belum lengkap.' };
   }
   const accessToken = await getGoogleAccessToken(config.email, config.privateKey);
   const sheetTitle = await resolveSheetTitle(config.spreadsheetId, accessToken, config.sheetName);
@@ -469,11 +754,12 @@ async function deleteFromGoogleSheetsApi(id: string): Promise<boolean> {
   const sheetProp = metaJson.sheets?.find((s) => s.properties?.title === sheetTitle)?.properties;
   const sheetId = sheetProp?.sheetId;
   if (typeof sheetId !== 'number') {
-    return false;
+    return { deleted: false, warning: `Tab "${sheetTitle}" tidak ditemukan di Google Sheets.` };
   }
 
+  const valuesRange = formatSheetRange(sheetTitle, 'A:G');
   const valuesRes = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(config.spreadsheetId)}/values/${encodeURIComponent(`${sheetTitle}!A:B`)}`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(config.spreadsheetId)}/values/${encodeURIComponent(valuesRange)}`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
   if (!valuesRes.ok) {
@@ -481,9 +767,13 @@ async function deleteFromGoogleSheetsApi(id: string): Promise<boolean> {
   }
   const valuesJson = (await valuesRes.json()) as { values?: string[][] };
   const rows = valuesJson.values ?? [];
-  const rowIndex = rows.findIndex((row) => (row[1] ?? '').trim() === id);
-  if (rowIndex <= 0) {
-    return false;
+  const rowIndices = findSheetRowIndicesToDelete(rows, {
+    id,
+    name: target?.name,
+    timestamp: target?.timestamp,
+  });
+  if (rowIndices.length === 0) {
+    return { deleted: false, warning: 'Baris tersebut tidak ditemukan di Google Sheets.' };
   }
 
   const batchRes = await fetch(
@@ -495,68 +785,91 @@ async function deleteFromGoogleSheetsApi(id: string): Promise<boolean> {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        requests: [
-          {
-            deleteDimension: {
-              range: {
-                sheetId,
-                dimension: 'ROWS',
-                startIndex: rowIndex,
-                endIndex: rowIndex + 1,
-              },
+        requests: rowIndices.map((rowIndex) => ({
+          deleteDimension: {
+            range: {
+              sheetId,
+              dimension: 'ROWS',
+              startIndex: rowIndex,
+              endIndex: rowIndex + 1,
             },
           },
-        ],
+        })),
       }),
     }
   );
   if (!batchRes.ok) {
     throw new Error(`Google Sheets delete failed: ${batchRes.status}`);
   }
-  return true;
+  return { deleted: true };
 }
 
-async function deleteFromAppsScript(id: string): Promise<boolean> {
+async function deleteFromAppsScript(
+  id: string,
+  target?: FormSubmission
+): Promise<{ deleted: boolean; warning?: string }> {
   const scriptUrl = getAppsScriptUrl();
   if (!scriptUrl) {
-    return false;
+    return { deleted: false, warning: 'URL Google Apps Script belum dikonfigurasi.' };
   }
   const res = await fetch(scriptUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     redirect: 'follow',
-    signal: AbortSignal.timeout(4500),
-    body: JSON.stringify({ action: 'delete', id }),
+    signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({
+      action: 'delete',
+      id,
+      timestamp: target?.timestamp ?? '',
+      name: target?.name ?? '',
+      nim: target?.nim ?? '',
+      univ: target?.univ ?? '',
+      kelas: target?.kelas ?? '',
+    }),
   });
-  return res.ok;
+  const rawBody = await res.text();
+  const parsed = parseAppsScriptDeleteResponse(res.ok, rawBody, res.status, res.url);
+  return {
+    deleted: parsed.deleted,
+    warning: parsed.error,
+  };
 }
 
 export async function deleteSubmission(
   rawId: string
-): Promise<{ deleted: boolean; syncedDeletion: boolean }> {
+): Promise<{ deleted: boolean; syncedDeletion: boolean; syncWarning?: string }> {
   const id = rawId.trim();
   if (!id || id.length > 64) {
     return { deleted: false, syncedDeletion: false };
   }
 
+  const existing = await readLocalSubmissions();
+  const target = existing.find((item) => item.id.trim() === id);
+
   const mode = getIntegrationMode();
   let syncedDeletion = false;
+  let syncWarning: string | undefined;
 
   if (mode === 'sheets_api') {
     try {
-      syncedDeletion = await deleteFromGoogleSheetsApi(id);
+      const sheetRes = await deleteFromGoogleSheetsApi(id, target);
+      syncedDeletion = sheetRes.deleted;
+      syncWarning = sheetRes.warning;
     } catch (error) {
       console.error('Google Sheets row delete failed:', error);
+      syncWarning = 'Gagal menghapus baris di Google Sheets API.';
     }
   } else if (mode === 'apps_script') {
     try {
-      syncedDeletion = await deleteFromAppsScript(id);
+      const scriptRes = await deleteFromAppsScript(id, target);
+      syncedDeletion = scriptRes.deleted;
+      syncWarning = scriptRes.warning;
     } catch (error) {
       console.error('Apps Script delete webhook failed:', error);
+      syncWarning = 'Gagal menghubungi webhook Google Apps Script saat menghapus baris.';
     }
   }
 
-  const existing = await readLocalSubmissions();
   const { next, removed } = removeSubmissionById(existing, id);
   if (removed) {
     await writeLocalSubmissions(next);
@@ -565,5 +878,6 @@ export async function deleteSubmission(
   return {
     deleted: removed || syncedDeletion,
     syncedDeletion,
+    syncWarning: syncedDeletion ? undefined : syncWarning,
   };
 }

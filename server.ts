@@ -16,12 +16,51 @@ import {
   getIntegrationMode,
   listSubmissions,
   recordSubmission,
+  saveAdminWebhookUrl,
+  saveSheetsLinks,
+  testSheetsConnection,
 } from './server/googleSheets.ts';
+
+function resolveServerPort(): number {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--port' && i + 1 < args.length) {
+      const parsed = Number(args[i + 1]);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed < 65536) {
+        return parsed;
+      }
+    } else if (arg.startsWith('--port=')) {
+      const parsed = Number(arg.slice('--port='.length));
+      if (Number.isInteger(parsed) && parsed > 0 && parsed < 65536) {
+        return parsed;
+      }
+    }
+  }
+
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT);
+  if (Number.isInteger(defaultAppPort) && defaultAppPort > 0 && defaultAppPort < 65536) {
+    return defaultAppPort;
+  }
+
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  if (
+    Number.isInteger(envPort) &&
+    envPort > 0 &&
+    envPort < 65536 &&
+    envPort !== nginxPort
+  ) {
+    return envPort;
+  }
+
+  return 3000;
+}
 
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  const port = Number(process.env.PORT) || 3000;
+  const port = resolveServerPort();
 
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
@@ -147,10 +186,66 @@ async function startServer() {
         res.status(404).json({ error: 'Respons tidak ditemukan.' });
         return;
       }
-      res.json({ ok: true, id, syncedDeletion: result.syncedDeletion });
+      res.json({
+        ok: true,
+        id,
+        syncedDeletion: result.syncedDeletion,
+        syncWarning: result.syncWarning,
+      });
     } catch (error) {
       console.error('Failed to delete submission:', error);
       res.status(500).json({ error: 'Tidak dapat menghapus respons. Silakan coba lagi.' });
+    }
+  });
+
+  app.put('/api/admin/sheets-links', requireAdminAuth, async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const result = await saveSheetsLinks({
+        sheetUrl: (body as { sheetUrl?: unknown }).sheetUrl,
+        scriptUrl: (body as { scriptUrl?: unknown }).scriptUrl,
+      });
+      if (!result.ok || !result.links) {
+        res.status(400).json({ error: result.error || 'Tautan tidak valid.' });
+        return;
+      }
+      res.json({ ok: true, ...result.links });
+    } catch (error) {
+      console.error('Failed to save sheets links:', error);
+      res.status(500).json({ error: 'Tidak dapat menyimpan tautan Google Sheet & Script.' });
+    }
+  });
+
+  app.post('/api/admin/sheets-test', requireAdminAuth, async (_req, res) => {
+    try {
+      const result = await testSheetsConnection();
+      res.json(result);
+    } catch (error) {
+      console.error('Failed to test sheets connection:', error);
+      res.status(500).json({
+        ok: false,
+        mode: getIntegrationMode(),
+        message: 'Tidak dapat menguji koneksi Google Sheets / Apps Script saat ini.',
+      });
+    }
+  });
+
+  app.put('/api/admin/webhook-url', requireAdminAuth, async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const result = await saveAdminWebhookUrl((body as { webhookUrl?: unknown }).webhookUrl);
+      if (!result.ok) {
+        res.status(400).json({ error: result.error || 'URL Webhook tidak valid.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        webhookSource: result.webhookSource,
+        integrationMode: result.integrationMode,
+      });
+    } catch (error) {
+      console.error('Failed to save webhook URL:', error);
+      res.status(500).json({ error: 'Tidak dapat menyimpan URL Webhook Apps Script.' });
     }
   });
 

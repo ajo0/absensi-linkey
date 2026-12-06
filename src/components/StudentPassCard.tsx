@@ -85,25 +85,6 @@ export function StudentPassCard({
             </p>
           </div>
         </div>
-
-        {/* Geometric emblem SVG */}
-        <svg
-          width="34"
-          height="34"
-          viewBox="0 0 36 36"
-          fill="none"
-          aria-hidden="true"
-          className="shrink-0"
-        >
-          <circle cx="18" cy="18" r="15" fill="white" stroke="#0F172A" strokeWidth="2" />
-          <path
-            d="M18 7L21.5 14.5L29 18L21.5 21.5L18 29L14.5 21.5L7 18L14.5 14.5L18 7Z"
-            fill={palette.shape}
-            stroke="#0F172A"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-        </svg>
       </div>
 
       {/* Main Card Body */}

@@ -4,11 +4,16 @@ import {
   buildCsvDocument,
   escapeSpreadsheetCell,
   filterSubmissions,
+  findSheetRowIndicesToDelete,
   formatReadableTimestamp,
+  formatSheetRange,
   hasAnyFormInput,
+  parseAppsScriptDeleteResponse,
   removeSubmissionById,
+  validateAppsScriptWebhookUrl,
   validateField,
   validateForm,
+  validateGoogleWorkspaceUrl,
 } from './formValidation.ts';
 import type { FormSubmission } from '../types/form.ts';
 
@@ -176,4 +181,128 @@ test('removeSubmissionById removes matching submission and reports removed statu
   const missing = removeSubmissionById(rows, 'RES-999');
   assert.equal(missing.removed, false);
   assert.equal(missing.next.length, 2);
+});
+
+test('formatSheetRange quotes sheet titles with spaces and apostrophes', () => {
+  assert.equal(formatSheetRange('Form Responses 1', 'A:G'), "'Form Responses 1'!A:G");
+  assert.equal(formatSheetRange("User's Sheet", 'A1:G1'), "'User''s Sheet'!A1:G1");
+});
+
+test('findSheetRowIndicesToDelete matches by ID across columns or timestamp+name fallback', () => {
+  const rows = [
+    ['Timestamp', 'Response ID', 'Name', 'NIM', 'Univ', 'Kelas', 'Kesan & Pesan'],
+    ['Dec 6, 2026, 3:15 PM', 'RES-2401', 'Siti Nurhaliza', '2206012345', 'UI', 'CS-A', 'Bagus'],
+    ['Dec 6, 2026, 4:35 PM', '', 'Nadia Putri', '11261031', 'BSI', '15.1b.28', 'Mantap'],
+    ['Dec 6, 2026, 5:00 PM', 'RES-2401', 'Siti Nurhaliza', '2206012345', 'UI', 'CS-A', 'Duplikat'],
+  ];
+
+  // Matches duplicate rows bottom-up by ID
+  assert.deepEqual(findSheetRowIndicesToDelete(rows, { id: 'RES-2401' }), [3, 1]);
+
+  // Falls back to timestamp + name when ID cell in sheet is empty
+  assert.deepEqual(
+    findSheetRowIndicesToDelete(rows, {
+      id: 'RES-2404',
+      timestamp: 'Dec 6, 2026, 4:35 PM',
+      name: 'Nadia Putri',
+    }),
+    [2]
+  );
+
+  // Never deletes header row
+  assert.deepEqual(findSheetRowIndicesToDelete(rows, { id: 'Response ID' }), []);
+});
+
+test('parseAppsScriptDeleteResponse distinguishes deleted, missing row, and legacy script', () => {
+  assert.deepEqual(
+    parseAppsScriptDeleteResponse(true, JSON.stringify({ ok: true, deleted: true, deletedCount: 1 })),
+    { ok: true, deleted: true, unconfiguredDeleteHandler: false, error: undefined }
+  );
+
+  const notFound = parseAppsScriptDeleteResponse(
+    true,
+    JSON.stringify({ ok: true, deleted: false, deletedCount: 0 })
+  );
+  assert.equal(notFound.deleted, false);
+  assert.equal(notFound.unconfiguredDeleteHandler, false);
+
+  const legacy = parseAppsScriptDeleteResponse(true, JSON.stringify({ ok: true }));
+  assert.equal(legacy.deleted, false);
+  assert.equal(legacy.unconfiguredDeleteHandler, true);
+
+  const invalid = parseAppsScriptDeleteResponse(true, '<html>Sign in</html>');
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.deleted, false);
+
+  const denied403 = parseAppsScriptDeleteResponse(false, 'Forbidden', 403, 'https://script.google.com/macros/s/abc/exec');
+  assert.equal(denied403.ok, false);
+  assert.match(denied403.error ?? '', /HTTP 403/);
+  assert.match(denied403.error ?? '', /Anyone/);
+
+  const missing404 = parseAppsScriptDeleteResponse(false, 'Not Found', 404);
+  assert.equal(missing404.ok, false);
+  assert.match(missing404.error ?? '', /HTTP 404/);
+
+  const wrongUrl405 = parseAppsScriptDeleteResponse(false, 'Method Not Allowed', 405);
+  assert.equal(wrongUrl405.ok, false);
+  assert.match(wrongUrl405.error ?? '', /HTTP 405/);
+  assert.match(wrongUrl405.error ?? '', /\/exec/);
+
+  const server500 = parseAppsScriptDeleteResponse(false, 'Internal Server Error', 500);
+  assert.equal(server500.ok, false);
+  assert.match(server500.error ?? '', /HTTP 500/);
+
+  const loginRedirect = parseAppsScriptDeleteResponse(
+    true,
+    '<html>Login</html>',
+    200,
+    'https://accounts.google.com/v3/signin'
+  );
+  assert.equal(loginRedirect.ok, false);
+  assert.match(loginRedirect.error ?? '', /Anyone/);
+
+  const missingDoPost = parseAppsScriptDeleteResponse(true, 'Script function not found: doPost');
+  assert.equal(missingDoPost.ok, false);
+  assert.equal(missingDoPost.unconfiguredDeleteHandler, true);
+  assert.match(missingDoPost.error ?? '', /doPost/);
+});
+
+test('validateGoogleWorkspaceUrl accepts valid Google Sheet and Apps Script HTTPS links only', () => {
+  assert.equal(validateGoogleWorkspaceUrl('', 'sheet').valid, true);
+  assert.equal(
+    validateGoogleWorkspaceUrl('https://docs.google.com/spreadsheets/d/abc123/edit', 'sheet').valid,
+    true
+  );
+  assert.equal(
+    validateGoogleWorkspaceUrl('https://script.google.com/home/projects/xyz/edit', 'script').valid,
+    true
+  );
+
+  // Rejects insecure or non-Google URLs
+  assert.equal(
+    validateGoogleWorkspaceUrl('http://docs.google.com/spreadsheets/d/abc123/edit', 'sheet').valid,
+    false
+  );
+  assert.equal(validateGoogleWorkspaceUrl('javascript:alert(1)', 'script').valid, false);
+  assert.equal(validateGoogleWorkspaceUrl('https://evil.example.com/exec', 'script').valid, false);
+});
+
+test('validateAppsScriptWebhookUrl accepts valid /exec Web App URLs and rejects /edit or untrusted links', () => {
+  assert.equal(validateAppsScriptWebhookUrl('').valid, true);
+  assert.equal(
+    validateAppsScriptWebhookUrl(
+      '"https://script.google.com/macros/s/AKfycbzgS2g-GOFT_C2Umsz76zRrBRrEbeiB6wZe59K-Q/exec"'
+    ).normalized,
+    'https://script.google.com/macros/s/AKfycbzgS2g-GOFT_C2Umsz76zRrBRrEbeiB6wZe59K-Q/exec'
+  );
+
+  const editUrl = validateAppsScriptWebhookUrl('https://script.google.com/home/projects/xyz/edit');
+  assert.equal(editUrl.valid, false);
+  assert.match(editUrl.error ?? '', /\/exec/);
+
+  const wrongHost = validateAppsScriptWebhookUrl('https://evil.example.com/macros/s/abc/exec');
+  assert.equal(wrongHost.valid, false);
+
+  const nonHttps = validateAppsScriptWebhookUrl('http://script.google.com/macros/s/abc/exec');
+  assert.equal(nonHttps.valid, false);
 });

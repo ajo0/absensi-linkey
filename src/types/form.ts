@@ -24,11 +24,21 @@ export interface FormSubmission {
   syncTarget: SheetsIntegrationMode;
 }
 
+export interface SheetsLinks {
+  sheetUrl: string;
+  scriptUrl: string;
+}
+
+export type WebhookSource = 'env' | 'admin' | 'none';
+
 export interface SubmissionsApiResponse {
   submissions: FormSubmission[];
   integrationMode: SheetsIntegrationMode;
   sheetsConfigured: boolean;
   sheetTabName?: string;
+  sheetUrl?: string;
+  scriptUrl?: string;
+  webhookSource?: WebhookSource;
 }
 
 export interface SubmitApiResponse {
@@ -45,4 +55,19 @@ export interface AdminStatusResponse {
 export interface AdminLoginResponse {
   token: string;
   expiresAt: number;
+}
+
+export interface DeleteSubmissionApiResponse {
+  ok: boolean;
+  id: string;
+  syncedDeletion: boolean;
+  syncWarning?: string;
+}
+
+export interface SheetsTestResult {
+  ok: boolean;
+  mode: SheetsIntegrationMode;
+  message: string;
+  needsScriptUpdate?: boolean;
+  webhookSource?: WebhookSource;
 }
